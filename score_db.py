@@ -16,6 +16,17 @@ def init_db():
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS group_scores (
+                chat_id TEXT,
+                user_id TEXT,
+                username TEXT,
+                best_score INTEGER,
+                PRIMARY KEY (chat_id, user_id)
+            )
+            """
+        )
         conn.commit()
 
 
@@ -61,6 +72,59 @@ def get_user_rank(user_id: str):
         score = row[0]
         cur = conn.execute(
             "SELECT COUNT(*) FROM scores WHERE best_score > ?", (score,)
+        )
+        rank = cur.fetchone()[0] + 1
+        return score, rank
+
+
+# ===== Guruhga xos reyting =====
+
+def update_group_score(chat_id: str, user_id: str, username: str, score: int) -> None:
+    """Foydalanuvchining shu guruhdagi eng yaxshi natijasini yangilash"""
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cur = conn.execute(
+            "SELECT best_score FROM group_scores WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        row = cur.fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO group_scores (chat_id, user_id, username, best_score) VALUES (?, ?, ?, ?)",
+                (chat_id, user_id, username, score),
+            )
+        elif score > row[0]:
+            conn.execute(
+                "UPDATE group_scores SET best_score = ?, username = ? WHERE chat_id = ? AND user_id = ?",
+                (score, username, chat_id, user_id),
+            )
+        conn.commit()
+
+
+def get_group_top(chat_id: str, limit: int = 15):
+    """Shu guruhdagi eng yuqori natijalar ro'yxatini olish"""
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cur = conn.execute(
+            "SELECT username, best_score FROM group_scores WHERE chat_id = ? "
+            "ORDER BY best_score DESC LIMIT ?",
+            (chat_id, limit),
+        )
+        return cur.fetchall()
+
+
+def get_group_user_rank(chat_id: str, user_id: str):
+    """Foydalanuvchining shu guruhdagi o'rnini olish"""
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cur = conn.execute(
+            "SELECT best_score FROM group_scores WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None, None
+        score = row[0]
+        cur = conn.execute(
+            "SELECT COUNT(*) FROM group_scores WHERE chat_id = ? AND best_score > ?",
+            (chat_id, score),
         )
         rank = cur.fetchone()[0] + 1
         return score, rank
