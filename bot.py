@@ -15,8 +15,11 @@ from telegram.ext import (
 import score_db
 from server import app as flask_app
 
+# .env faylidan sozlamalarni o'qib olish
 load_dotenv()
 
+# ====== SOZLAMALAR ======
+# Bu qiymatlar endi kodda emas, .env faylida saqlanadi (xavfsizroq)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 GAME_SHORT_NAME = os.environ.get("GAME_SHORT_NAME", "")
 GAME_URL = os.environ.get("GAME_URL", "")
@@ -28,6 +31,7 @@ if not BOT_TOKEN or not GAME_SHORT_NAME or not GAME_URL:
         "Iltimos .env.example fayliga qarab .env faylini yarating."
     )
 
+# Loglarni yoqish (xatoliklarni ko'rish uchun juda foydali)
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
@@ -35,6 +39,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/start buyrug'i - foydalanuvchini kutib olish va o'yin taklif qilish"""
     user = update.effective_user
     text = (
         f"Salom, {user.first_name}! 👋\n\n"
@@ -45,35 +50,61 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def play(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/play buyrug'i - o'yin kartochkasini yuborish"""
+    # Telegram o'zi avtomatik "O'ynash" tugmasini qo'shadi,
+    # qo'lda tugma yaratish shart emas (aks holda xato beradi).
     await update.message.reply_game(game_short_name=GAME_SHORT_NAME)
 
 
 async def game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Foydalanuvchi 'O'ynash' tugmasini bosganda o'yin sahifasini ochish"""
     query = update.callback_query
     user = query.from_user
 
-    params = urlencode({
+    # O'yin sahifasiga foydalanuvchi va chat ma'lumotlarini URL parametr
+    # sifatida qo'shamiz. chat_id borligi o'yinga "bu guruh o'yini" ekanini
+    # bildiradi, shunda ochko guruhga xos reytingga ham yoziladi.
+    params = {
         "user_id": user.id,
         "username": user.username or user.first_name or "Noma'lum",
-    })
-    url_with_params = f"{GAME_URL}?{params}"
+    }
+    if query.message is not None and query.message.chat.type in ("group", "supergroup"):
+        params["chat_id"] = query.message.chat.id
+
+    url_with_params = f"{GAME_URL}?{urlencode(params)}"
     await query.answer(url=url_with_params)
 
 
 async def highscores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    top = score_db.get_top(15)
+    """/reyting buyrug'i - guruhda bo'lsa guruh reytingini, aks holda umumiy reytingni ko'rsatadi"""
+    chat = update.effective_chat
+    user = update.effective_user
+    is_group = chat.type in ("group", "supergroup")
+
+    if is_group:
+        top = score_db.get_group_top(str(chat.id), 15)
+        title = f"🏆 *{chat.title} guruhi reytingi:*\n"
+        own_score, own_rank = score_db.get_group_user_rank(str(chat.id), str(user.id))
+    else:
+        top = score_db.get_top(15)
+        title = "🏆 *Eng yaxshi natijalar:*\n"
+        own_score, own_rank = score_db.get_user_rank(str(user.id))
+
     if not top:
-        await update.message.reply_text("Hozircha hech kim o'ynamagan. Birinchi bo'ling! /play")
+        msg = (
+            "Bu guruhda hozircha hech kim o'ynamagan. Birinchi bo'ling! /play"
+            if is_group
+            else "Hozircha hech kim o'ynamagan. Birinchi bo'ling! /play"
+        )
+        await update.message.reply_text(msg)
         return
 
-    lines = ["🏆 *Eng yaxshi natijalar:*\n"]
+    lines = [title]
     medals = ["🥇", "🥈", "🥉"]
     for i, (username, score) in enumerate(top):
         prefix = medals[i] if i < 3 else f"{i + 1}."
         lines.append(f"{prefix} {username} — {score} ochko")
 
-    user = update.effective_user
-    own_score, own_rank = score_db.get_user_rank(str(user.id))
     if own_score is not None and own_rank > 15:
         lines.append(f"\nSizning natijangiz: {own_score} ochko ({own_rank}-o'rin)")
 
@@ -92,10 +123,13 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 def run_score_server():
+    """Reyting serverini (Flask) alohida oqimda ishga tushirish"""
     flask_app.run(host="0.0.0.0", port=SCORE_SERVER_PORT, use_reloader=False)
 
 
 def main() -> None:
+    """Botni ishga tushirish"""
+    # Reyting serverini fon rejimida ishga tushiramiz
     server_thread = threading.Thread(target=run_score_server, daemon=True)
     server_thread.start()
 
