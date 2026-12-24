@@ -68,10 +68,13 @@ async def game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     # bildiradi, shunda ochko guruhga xos reytingga ham yoziladi.
     params = {
         "user_id": user.id,
-        "username": user.username or user.first_name or "Noma'lum",
+        "username": user.full_name[:32],  # profildagi ism (nik)
     }
     if query.message is not None and query.message.chat.type in ("group", "supergroup"):
         params["chat_id"] = query.message.chat.id
+
+    # Reytingdagi eski nomni ham nikka almashtiramiz
+    score_db.update_name(str(user.id), params["username"])
 
     # Imzo: havoladagi ma'lumotni o'zgartirib bo'lmaydi
     params["ts"] = int(time.time())
