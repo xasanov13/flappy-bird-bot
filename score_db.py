@@ -1,4 +1,5 @@
 import os
+import uuid
 from contextlib import closing
 
 import psycopg2
@@ -34,7 +35,53 @@ def init_db():
                 )
                 """
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT UNIQUE,
+                    username TEXT,
+                    chat_id TEXT,
+                    started TIMESTAMPTZ DEFAULT now()
+                )
+                """
+            )
+            # Soxta (imkonsiz) natijalarni tozalash
+            cur.execute("DELETE FROM scores WHERE best_score > 1000")
+            cur.execute("DELETE FROM group_scores WHERE best_score > 1000")
         conn.commit()
+
+
+def create_session(user_id: str, username: str, chat_id: str) -> str:
+    sid = uuid.uuid4().hex
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO sessions (id, user_id, username, chat_id)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE
+                SET id = EXCLUDED.id, username = EXCLUDED.username,
+                    chat_id = EXCLUDED.chat_id, started = now()
+                """,
+                (sid, user_id, username, chat_id),
+            )
+        conn.commit()
+    return sid
+
+
+def take_session(sid: str):
+    """Sessiyani o'chirib, ma'lumotlarini qaytaradi (bo'lmasa None)."""
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM sessions WHERE id = %s RETURNING user_id, username, chat_id, "
+                "EXTRACT(EPOCH FROM now() - started)",
+                (sid,),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row
 
 
 def update_score(user_id: str, username: str, score: int) -> None:
