@@ -1,6 +1,7 @@
 import logging
 import os
 import threading
+import time
 from urllib.parse import urlencode
 
 from dotenv import load_dotenv
@@ -12,6 +13,7 @@ from telegram.ext import (
     ContextTypes,
 )
 
+import auth
 import score_db
 from server import app as flask_app
 
@@ -71,6 +73,12 @@ async def game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if query.message is not None and query.message.chat.type in ("group", "supergroup"):
         params["chat_id"] = query.message.chat.id
 
+    # Imzo: havoladagi ma'lumotni o'zgartirib bo'lmaydi
+    params["ts"] = int(time.time())
+    params["sig"] = auth.sign(
+        params["user_id"], params["username"], params.get("chat_id"), params["ts"]
+    )
+
     url_with_params = f"{GAME_URL}?{urlencode(params)}"
     await query.answer(url=url_with_params)
 
@@ -83,11 +91,11 @@ async def highscores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
     if is_group:
         top = score_db.get_group_top(str(chat.id), 15)
-        title = f"🏆 *{chat.title} guruhi reytingi:*\n"
+        title = f"🏆 {chat.title} guruhi reytingi:\n"
         own_score, own_rank = score_db.get_group_user_rank(str(chat.id), str(user.id))
     else:
         top = score_db.get_top(15)
-        title = "🏆 *Eng yaxshi natijalar:*\n"
+        title = "🏆 Eng yaxshi natijalar:\n"
         own_score, own_rank = score_db.get_user_rank(str(user.id))
 
     if not top:
@@ -108,7 +116,7 @@ async def highscores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if own_score is not None and own_rank > 15:
         lines.append(f"\nSizning natijangiz: {own_score} ochko ({own_rank}-o'rin)")
 
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+    await update.message.reply_text("\n".join(lines))
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
