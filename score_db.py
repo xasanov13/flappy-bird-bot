@@ -84,6 +84,14 @@ def take_session(sid: str):
     return row
 
 
+def update_name(user_id: str, username: str) -> None:
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE scores SET username = %s WHERE user_id = %s", (username, user_id))
+            cur.execute("UPDATE group_scores SET username = %s WHERE user_id = %s", (username, user_id))
+        conn.commit()
+
+
 def update_score(user_id: str, username: str, score: int) -> None:
     """Foydalanuvchining eng yaxshi natijasini yangilash (faqat oshgan holda)"""
     with closing(get_conn()) as conn:
