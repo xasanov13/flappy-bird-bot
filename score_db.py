@@ -1,5 +1,6 @@
 import os
 import uuid
+import secrets
 from contextlib import closing
 
 import psycopg2
@@ -46,28 +47,36 @@ def init_db():
                 )
                 """
             )
+            cur.execute("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS seed BIGINT DEFAULT 0")
+            # Qo'lda soxtalashtirilgan natija
+            for table in ("scores", "group_scores"):
+                cur.execute(
+                    f"DELETE FROM {table} WHERE best_score = 500 AND username IN (%s, %s)",
+                    ("Doniyor Negmatov", "donik_43"),
+                )
             # Soxta (imkonsiz) natijalarni tozalash
             cur.execute("DELETE FROM scores WHERE best_score > 1000")
             cur.execute("DELETE FROM group_scores WHERE best_score > 1000")
         conn.commit()
 
 
-def create_session(user_id: str, username: str, chat_id: str) -> str:
+def create_session(user_id: str, username: str, chat_id: str):
     sid = uuid.uuid4().hex
+    seed = secrets.randbits(32)
     with closing(get_conn()) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO sessions (id, user_id, username, chat_id)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO sessions (id, user_id, username, chat_id, seed)
+                VALUES (%s, %s, %s, %s, %s)
                 ON CONFLICT (user_id) DO UPDATE
                 SET id = EXCLUDED.id, username = EXCLUDED.username,
-                    chat_id = EXCLUDED.chat_id, started = now()
+                    chat_id = EXCLUDED.chat_id, seed = EXCLUDED.seed, started = now()
                 """,
-                (sid, user_id, username, chat_id),
+                (sid, user_id, username, chat_id, seed),
             )
         conn.commit()
-    return sid
+    return sid, seed
 
 
 def take_session(sid: str):
@@ -76,7 +85,7 @@ def take_session(sid: str):
         with conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM sessions WHERE id = %s RETURNING user_id, username, chat_id, "
-                "EXTRACT(EPOCH FROM now() - started)",
+                "EXTRACT(EPOCH FROM now() - started), seed",
                 (sid,),
             )
             row = cur.fetchone()
