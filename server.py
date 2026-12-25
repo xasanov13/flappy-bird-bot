@@ -2,20 +2,13 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 
 import auth
+import replay
 import score_db
 
 app = Flask(__name__)
 CORS(app)  # Boshqa domendan (GitHub Pages/Netlify) kelgan so'rovlarga ruxsat berish
 
 score_db.init_db()
-
-
-MAX_SCORE = 1000
-
-
-def min_seconds(score: int) -> float:
-    """Shu ballga yetish uchun o'yinda kamida qancha vaqt kerak (index.html tezliklariga mos)."""
-    return sum(240 / min(3.5, 2.0 + 0.25 * (k // 10)) / 60 for k in range(score))
 
 
 def error(text, code=403):
@@ -30,28 +23,32 @@ def start_session():
     chat_id = str(d.get("chat_id") or "")
     if not auth.verify(user_id, username, chat_id, d.get("ts"), d.get("sig", "")):
         return error("imzo noto'g'ri")
-    return jsonify({"ok": True, "session": score_db.create_session(user_id, username, chat_id)})
+    session, seed = score_db.create_session(user_id, username, chat_id)
+    return jsonify({"ok": True, "session": session, "seed": seed})
 
 
 @app.route("/submit_score", methods=["POST"])
 def submit_score():
     d = request.get_json(silent=True) or {}
-    score = d.get("score")
-    if type(score) is not int or not 0 <= score <= MAX_SCORE:
-        return error("score noto'g'ri", 400)
 
     # Har bir sessiya faqat bir marta ishlatiladi
     row = score_db.take_session(str(d.get("session", "")))
     if row is None:
         return error("sessiya yo'q")
-    user_id, username, chat_id, elapsed = row
-    if float(elapsed) + 3 < min_seconds(score) * 0.85:
+    user_id, username, chat_id, elapsed, seed = row
+
+    # Brauzer yuborgan ballga ishonmaymiz: o'yinni o'zimiz qayta o'ynaymiz
+    result = replay.simulate(int(seed), d.get("h"), d.get("taps"))
+    if result is None:
+        return error("o'yin noto'g'ri", 400)
+    score, frames = result
+    if float(elapsed) + 3 < frames / 60 * 0.95:
         return error("juda tez")
 
     score_db.update_score(user_id, username, score)
     if chat_id:
         score_db.update_group_score(chat_id, user_id, username, score)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "score": score})
 
 
 @app.route("/top", methods=["GET"])
