@@ -1,3 +1,4 @@
+import logging
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 
@@ -12,6 +13,7 @@ score_db.init_db()
 
 
 def error(text, code=403):
+    logging.warning("Natija rad etildi: %s", text)
     return jsonify({"ok": False, "error": text}), code
 
 
@@ -23,6 +25,8 @@ def start_session():
     chat_id = str(d.get("chat_id") or "")
     if not auth.verify(user_id, username, chat_id, d.get("ts"), d.get("sig", "")):
         return error("imzo noto'g'ri")
+    if score_db.is_banned(user_id):
+        return error("bloklangan")
     session, seed = score_db.create_session(user_id, username, chat_id)
     return jsonify({"ok": True, "session": session, "seed": seed})
 
@@ -42,8 +46,12 @@ def submit_score():
     if result is None:
         return error("o'yin noto'g'ri", 400)
     score, frames = result
+    logging.warning("Natija: %s ball=%s kadr=%s vaqt=%.0f", username, score, frames, float(elapsed))
     if float(elapsed) + 3 < frames / 60 * 0.95:
         return error("juda tez")
+
+    if score_db.is_banned(user_id):
+        return error("bloklangan")
 
     score_db.update_score(user_id, username, score)
     if chat_id:
