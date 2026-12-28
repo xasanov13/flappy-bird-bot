@@ -48,6 +48,7 @@ def init_db():
                 """
             )
             cur.execute("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS seed BIGINT DEFAULT 0")
+            cur.execute("CREATE TABLE IF NOT EXISTS banned (user_id TEXT PRIMARY KEY)")
             # Qo'lda soxtalashtirilgan natija
             for table in ("scores", "group_scores"):
                 cur.execute(
@@ -99,6 +100,37 @@ def update_name(user_id: str, username: str) -> None:
             cur.execute("UPDATE scores SET username = %s WHERE user_id = %s", (username, user_id))
             cur.execute("UPDATE group_scores SET username = %s WHERE user_id = %s", (username, user_id))
         conn.commit()
+
+
+def is_banned(user_id: str) -> bool:
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM banned WHERE user_id = %s", (user_id,))
+            return cur.fetchone() is not None
+
+
+def ban(name: str) -> int:
+    """Nomi mos o'yinchilarni bloklaydi va natijalarini o'chiradi."""
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO banned SELECT user_id FROM scores WHERE username = %s "
+                "ON CONFLICT DO NOTHING", (name,))
+            cur.execute("DELETE FROM group_scores WHERE username = %s", (name,))
+            cur.execute("DELETE FROM scores WHERE username = %s", (name,))
+            count = cur.rowcount
+        conn.commit()
+    return count
+
+
+def set_score(name: str, score: int) -> int:
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE group_scores SET best_score = %s WHERE username = %s", (score, name))
+            cur.execute("UPDATE scores SET best_score = %s WHERE username = %s", (score, name))
+            count = cur.rowcount
+        conn.commit()
+    return count
 
 
 def update_score(user_id: str, username: str, score: int) -> None:
@@ -198,3 +230,22 @@ def get_group_user_rank(chat_id: str, user_id: str):
             )
             rank = cur.fetchone()[0] + 1
             return score, rank
+
+
+def delete_scores(name: str) -> int:
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM group_scores WHERE username = %s", (name,))
+            cur.execute("DELETE FROM scores WHERE username = %s", (name,))
+            count = cur.rowcount
+        conn.commit()
+    return count
+
+
+def unban_all() -> int:
+    with closing(get_conn()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM banned")
+            count = cur.rowcount
+        conn.commit()
+    return count
