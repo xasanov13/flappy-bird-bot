@@ -75,6 +75,7 @@ async def game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     # Reytingdagi eski nomni ham nikka almashtiramiz
     score_db.update_name(str(user.id), params["username"])
+    score_db.save_player(str(user.id), params["username"], user.username or "")
 
     # Imzo: havoladagi ma'lumotni o'zgartirib bo'lmaydi
     params["ts"] = int(time.time())
@@ -100,6 +101,19 @@ async def highscores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         top = score_db.get_top(15)
         title = "🏆 Eng yaxshi natijalar:\n"
         own_score, own_rank = score_db.get_user_rank(str(user.id))
+
+    # Admin shaxsiy chatda @username ham ko'radi
+    if is_admin(update) and not is_group:
+        top = []
+        for uid, nick, score, tg in score_db.get_top_admin(30):
+            if not tg:
+                try:
+                    tg = (await context.bot.get_chat(int(uid))).username or ""
+                    if tg:
+                        score_db.save_player(uid, nick, tg)
+                except Exception:  # bot bu odamni ko'ra olmasa, nik qoladi
+                    tg = ""
+            top.append((f"{nick} (@{tg})" if tg else nick, score))
 
     if not top:
         msg = (
