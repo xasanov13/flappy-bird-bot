@@ -49,15 +49,7 @@ def init_db():
             )
             cur.execute("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS seed BIGINT DEFAULT 0")
             cur.execute("CREATE TABLE IF NOT EXISTS banned (user_id TEXT PRIMARY KEY)")
-            # Qo'lda soxtalashtirilgan natija
-            for table in ("scores", "group_scores"):
-                cur.execute(
-                    f"DELETE FROM {table} WHERE best_score = 500 AND username IN (%s, %s)",
-                    ("Doniyor Negmatov", "donik_43"),
-                )
-            # Soxta (imkonsiz) natijalarni tozalash
-            cur.execute("DELETE FROM scores WHERE best_score > 1000")
-            cur.execute("DELETE FROM group_scores WHERE best_score > 1000")
+            cur.execute("CREATE TABLE IF NOT EXISTS players (user_id TEXT PRIMARY KEY, nick TEXT, tg TEXT)")
         conn.commit()
 
 
@@ -107,30 +99,6 @@ def is_banned(user_id: str) -> bool:
         with conn.cursor() as cur:
             cur.execute("SELECT 1 FROM banned WHERE user_id = %s", (user_id,))
             return cur.fetchone() is not None
-
-
-def ban(name: str) -> int:
-    """Nomi mos o'yinchilarni bloklaydi va natijalarini o'chiradi."""
-    with closing(get_conn()) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO banned SELECT user_id FROM scores WHERE username = %s "
-                "ON CONFLICT DO NOTHING", (name,))
-            cur.execute("DELETE FROM group_scores WHERE username = %s", (name,))
-            cur.execute("DELETE FROM scores WHERE username = %s", (name,))
-            count = cur.rowcount
-        conn.commit()
-    return count
-
-
-def set_score(name: str, score: int) -> int:
-    with closing(get_conn()) as conn:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE group_scores SET best_score = %s WHERE username = %s", (score, name))
-            cur.execute("UPDATE scores SET best_score = %s WHERE username = %s", (score, name))
-            count = cur.rowcount
-        conn.commit()
-    return count
 
 
 def update_score(user_id: str, username: str, score: int) -> None:
@@ -232,20 +200,75 @@ def get_group_user_rank(chat_id: str, user_id: str):
             return score, rank
 
 
-def delete_scores(name: str) -> int:
+# ===== Admin =====
+
+def _query(sql: str, params=()):
     with closing(get_conn()) as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM group_scores WHERE username = %s", (name,))
-            cur.execute("DELETE FROM scores WHERE username = %s", (name,))
-            count = cur.rowcount
+            cur.execute(sql, params)
+            rows = cur.fetchall() if cur.description else cur.rowcount
         conn.commit()
-    return count
+    return rows
+
+
+def save_player(user_id: str, nick: str, tg: str) -> None:
+    _query(
+        "INSERT INTO players (user_id, nick, tg) VALUES (%s, %s, %s) "
+        "ON CONFLICT (user_id) DO UPDATE SET nick = EXCLUDED.nick, tg = EXCLUDED.tg",
+        (user_id, nick, tg),
+    )
+
+
+def get_top_admin(limit: int = 15, chat_id: str = None):
+    """(user_id, nick, ball, username) ro'yxati."""
+    return _query(
+        "SELECT s.user_id, s.username, s.best_score, p.tg FROM scores s "
+        "LEFT JOIN players p ON p.user_id = s.user_id ORDER BY s.best_score DESC LIMIT %s",
+        (limit,),
+    )
+
+
+def find_ids(who: str):
+    """@username yoki nik bo'yicha o'yinchilarni topadi."""
+    if who.startswith("@"):
+        rows = _query("SELECT user_id FROM players WHERE lower(tg) = %s", (who[1:].lower(),))
+    else:
+        rows = _query(
+            "SELECT user_id FROM players WHERE nick = %s "
+            "UNION SELECT user_id FROM scores WHERE username = %s", (who, who))
+    return [r[0] for r in rows]
+
+
+def delete_scores(who: str) -> int:
+    ids = find_ids(who)
+    for uid in ids:
+        _query("DELETE FROM scores WHERE user_id = %s", (uid,))
+        _query("DELETE FROM group_scores WHERE user_id = %s", (uid,))
+    return len(ids)
+
+
+def ban(who: str) -> int:
+    ids = find_ids(who)
+    for uid in ids:
+        _query("INSERT INTO banned (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (uid,))
+        _query("DELETE FROM sessions WHERE user_id = %s", (uid,))
+    delete_scores(who)
+    return len(ids)
+
+
+def set_score(who: str, score: int) -> int:
+    """Ro'yxatda yo'q o'yinchiga ham ball yozadi."""
+    ids = find_ids(who)
+    for uid in ids:
+        _query(
+            "INSERT INTO scores (user_id, username, best_score) VALUES (%s, "
+            "COALESCE((SELECT nick FROM players WHERE user_id = %s), %s), %s) "
+            "ON CONFLICT (user_id) DO UPDATE SET best_score = EXCLUDED.best_score",
+            (uid, uid, who, score),
+        )
+        _query("UPDATE group_scores SET best_score = %s WHERE user_id = %s", (score, uid))
+    return len(ids)
 
 
 def unban_all() -> int:
-    with closing(get_conn()) as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM banned")
-            count = cur.rowcount
-        conn.commit()
-    return count
+    return _query("DELETE FROM banned")
