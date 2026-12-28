@@ -133,6 +133,48 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(text)
 
 
+ADMIN_USERNAME = "xxauzz"
+
+
+def is_admin(update: Update) -> bool:
+    return (update.effective_user.username or "").lower() == ADMIN_USERNAME
+
+
+async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(f"Sizning ID: {update.effective_user.id}")
+
+
+async def ban_player(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/ban Ism Familiya"""
+    if not is_admin(update):
+        return
+    count = score_db.ban(" ".join(context.args))
+    await update.message.reply_text(f"Bloklandi: {count} ta o'yinchi")
+
+
+async def restore_score(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/tikla 160 Ism Familiya"""
+    if not is_admin(update):
+        return
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await update.message.reply_text("Namuna: /tikla 160 Ism Familiya")
+        return
+    count = score_db.set_score(" ".join(context.args[1:]), int(context.args[0]))
+    await update.message.reply_text(f"Yangilandi: {count} ta o'yinchi")
+
+
+async def admin_by_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/ochir Ism - natijani o'chirish, /unban - barcha bloklarni ochish"""
+    if not is_admin(update):
+        return
+    name = " ".join(context.args)
+    if update.message.text.startswith("/unban"):
+        count = score_db.unban_all()
+    else:
+        count = score_db.delete_scores(name)
+    await update.message.reply_text(f"Bajarildi: {count} ta o'yinchi")
+
+
 def run_score_server():
     """Reyting serverini (Flask) alohida oqimda ishga tushirish"""
     flask_app.run(host="0.0.0.0", port=SCORE_SERVER_PORT, use_reloader=False)
@@ -150,6 +192,10 @@ def main() -> None:
     application.add_handler(CommandHandler("play", play))
     application.add_handler(CommandHandler("reyting", highscores))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("id", my_id))
+    application.add_handler(CommandHandler("ban", ban_player))
+    application.add_handler(CommandHandler("tikla", restore_score))
+    application.add_handler(CommandHandler(["ochir", "unban"], admin_by_name))
     application.add_handler(CallbackQueryHandler(game_callback))
 
     print("Bot ishga tushdi... To'xtatish uchun Ctrl+C bosing.")
